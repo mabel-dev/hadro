@@ -24,6 +24,13 @@ class ObjectInfo:
     last_modified: datetime  # timezone-aware, UTC
     etag: str  # quoted, as it appears in S3 responses
     content_type: str = "application/octet-stream"
+    # The MD5 of the object's contents, when the backend knows it. Unlike ``etag``,
+    # which may be any opaque value, this is published to GCS clients, which verify
+    # downloads against it.
+    md5: bytes | None = None
+    # A version number that changes whenever the object does (GCS's generation).
+    # None lets the front-end derive one from ``last_modified``.
+    generation: int | None = None
 
 
 class StorageBackend:

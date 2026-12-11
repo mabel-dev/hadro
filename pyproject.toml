@@ -5,13 +5,13 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "hadro"
 dynamic = ["version"]
-description = "A small, read-only, S3-compatible server for local directories and Google Cloud Storage, with S3 Select over Parquet, JSON Lines and CSV."
+description = "A small, read-only, S3- and GCS-compatible server for local directories and Google Cloud Storage, with S3 Select over Parquet, JSON Lines and CSV."
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 authors = [{ name = "Justin Joyce" }]
-keywords = ["s3", "emulator", "s3-select", "parquet", "gcs", "testing"]
+keywords = ["s3", "emulator", "s3-select", "parquet", "gcs", "gcs-emulator", "testing"]
 classifiers = [
     "Development Status :: 4 - Beta",
     "Framework :: FastAPI",

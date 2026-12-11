@@ -91,6 +91,13 @@ def test_error_rate_one_is_503_slowdown(data):
     assert head.status_code == 503 and head.content == b""
 
 
+def test_gcs_requests_get_a_json_503(data):
+    c = client(data, error_rate=1.0)
+    response = c.get("/storage/v1/b/b/o")
+    assert response.status_code == 503
+    assert response.json()["error"]["errors"][0]["reason"] == "backendError"
+
+
 def test_faults_are_reproducible_for_a_seed(data):
     def statuses(seed):
         c = client(data, error_rate=0.5, fault_seed=seed)
@@ -115,5 +122,7 @@ def test_env_and_cli(monkeypatch):
     config = hadro.Config.from_env(error_rate=0.1)
     assert config.latency_ms == 40 and config.total_bandwidth_mbps == 100
     assert config.error_rate == 0.1 and config.shaping_enabled
-    args = build_parser().parse_args(["--latency-ms", "5", "--bandwidth-mbps", "3", "--fault-seed", "9"])
+    args = build_parser().parse_args(
+        ["--latency-ms", "5", "--bandwidth-mbps", "3", "--fault-seed", "9"]
+    )
     assert (args.latency_ms, args.bandwidth_mbps, args.fault_seed) == (5, 3, 9)
