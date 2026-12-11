@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from email.utils import format_datetime
 
 from fastapi import APIRouter, Request, Response
@@ -19,10 +18,10 @@ from ..errors import (
     drain,
 )
 from ..storage import ObjectInfo, StorageBackend
+from .common import parse_range
 
 router = APIRouter()
 
-_RANGE = re.compile(r"^bytes=(\d*)-(\d*)$")
 _UNSUPPORTED = {"acl", "attributes", "legal-hold", "retention", "tagging", "torrent", "uploadId"}
 
 
@@ -37,28 +36,6 @@ def _headers(info: ObjectInfo) -> dict:
         "Accept-Ranges": "bytes",
         "Content-Type": info.content_type,
     }
-
-
-def _parse_range(header: str | None, size: int) -> tuple[int, int] | None:
-    """Return an inclusive (start, end) range, or None to send the whole object."""
-    if not header:
-        return None
-    match = _RANGE.match(header.strip())
-    if match is None:
-        return None  # like S3, ignore malformed and multi-range headers
-    first, last = match.groups()
-    if not first and not last:
-        return None
-    if not first:  # suffix range: the last N bytes
-        length = int(last)
-        if length == 0:
-            raise _invalid_range(size)
-        return max(size - length, 0), size - 1
-    start = int(first)
-    end = min(int(last), size - 1) if last else size - 1
-    if start >= size or (last and int(last) < start):
-        raise _invalid_range(size)
-    return start, end
 
 
 def _invalid_range(size: int) -> S3Error:
@@ -87,7 +64,7 @@ def head_object(request: Request, bucket: str, key: str) -> Response:
     _check_supported(request)
     info = _lookup(request, bucket, key)
     headers = _headers(info)
-    byte_range = _parse_range(request.headers.get("range"), info.size)
+    byte_range = parse_range(request.headers.get("range"), info.size, _invalid_range)
     if byte_range is None:
         headers["Content-Length"] = str(info.size)
         return Response(headers=headers)
@@ -104,7 +81,7 @@ def get_object(request: Request, bucket: str, key: str) -> Response:
     info = _lookup(request, bucket, key)
     headers = _headers(info)
     media_type = headers.pop("Content-Type")
-    byte_range = _parse_range(request.headers.get("range"), info.size)
+    byte_range = parse_range(request.headers.get("range"), info.size, _invalid_range)
     if byte_range is None:
         content = _backend(request).get_object(bucket, key)
         if content is None:  # removed since the HEAD

@@ -10,6 +10,7 @@ Off by default. Every setting is zero-means-off:
   client link. Concurrent responses share it.
 * ``error_rate``: chance a request is answered ``503 SlowDown`` before any body.
   Deterministic per (``fault_seed``, request number) so runs are reproducible.
+  GCS JSON API requests get a GCS-shaped JSON body instead of S3 XML.
 
 Implemented as a pure ASGI middleware. ``/health`` is never shaped.
 """
@@ -21,6 +22,7 @@ import random
 import uuid
 
 from .config import Config
+from .errors import gcs_error_body, is_gcs_path
 from .s3xml import element, to_xml
 
 CHUNK_SIZE = 64 * 1024
@@ -103,7 +105,13 @@ class Shaper:
         request_id = uuid.uuid4().hex[:16].upper()
         headers = [(b"x-amz-request-id", request_id.encode())]
         body = b""
-        if scope["method"] != "HEAD":
+        if scope["method"] != "HEAD" and is_gcs_path(scope["path"]):
+            body = gcs_error_body(503, "backendError", "Please reduce your request rate.")
+            headers += [
+                (b"content-type", b"application/json; charset=UTF-8"),
+                (b"content-length", str(len(body)).encode()),
+            ]
+        elif scope["method"] != "HEAD":
             root = element("Error")
             element("Code", "SlowDown", parent=root)
             element("Message", "Please reduce your request rate.", parent=root)

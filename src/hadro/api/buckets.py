@@ -11,6 +11,7 @@ from fastapi import APIRouter, Request, Response
 from ..errors import MethodNotAllowed, NoSuchBucket, NotImplementedOperation, S3Error, drain
 from ..s3xml import element, iso8601, to_xml
 from ..storage import StorageBackend
+from .common import paginate
 
 router = APIRouter()
 
@@ -113,29 +114,10 @@ def list_objects(request: Request, bucket: str, v2: bool) -> Response:
     def encode(value: str) -> str:
         return quote(value, safe="/") if url_encode else value
 
-    contents, common_prefixes, truncated, last = [], [], False, None
     try:
-        objects = _backend(request).list_objects(bucket, prefix)
-        for obj in objects:
-            key = obj.key
-            if pivot and key <= pivot:
-                continue
-            common = None
-            if delimiter:
-                index = key.find(delimiter, len(prefix))
-                if index >= 0:
-                    common = key[: index + len(delimiter)]
-                    if common == last or (pivot and common == pivot):
-                        continue  # already reported this prefix
-            if len(contents) + len(common_prefixes) >= max_keys:
-                truncated = True
-                break
-            if common is not None:
-                common_prefixes.append(common)
-                last = common
-            else:
-                contents.append(obj)
-                last = key
+        page = paginate(
+            _backend(request).list_objects(bucket, prefix), prefix, delimiter, pivot, max_keys
+        )
     except KeyError:
         raise NoSuchBucket(bucket) from None
 
@@ -147,7 +129,7 @@ def list_objects(request: Request, bucket: str, v2: bool) -> Response:
             element("ContinuationToken", token, parent=root)
         if start_after:
             element("StartAfter", encode(start_after), parent=root)
-        element("KeyCount", len(contents) + len(common_prefixes), parent=root)
+        element("KeyCount", len(page.contents) + len(page.prefixes), parent=root)
     else:
         element("Marker", encode(marker), parent=root)
     element("MaxKeys", max_keys, parent=root)
@@ -155,21 +137,21 @@ def list_objects(request: Request, bucket: str, v2: bool) -> Response:
         element("Delimiter", encode(delimiter), parent=root)
     if url_encode:
         element("EncodingType", "url", parent=root)
-    element("IsTruncated", "true" if truncated else "false", parent=root)
-    if truncated and last is not None:
+    element("IsTruncated", "true" if page.truncated else "false", parent=root)
+    if page.truncated and page.last is not None:
         if v2:
-            element("NextContinuationToken", _encode_token(last), parent=root)
+            element("NextContinuationToken", _encode_token(page.last), parent=root)
         else:
-            element("NextMarker", encode(last), parent=root)
+            element("NextMarker", encode(page.last), parent=root)
 
-    for obj in contents:
+    for obj in page.contents:
         node = element("Contents", parent=root)
         element("Key", encode(obj.key), parent=node)
         element("LastModified", iso8601(obj.last_modified), parent=node)
         element("ETag", obj.etag, parent=node)
         element("Size", obj.size, parent=node)
         element("StorageClass", "STANDARD", parent=node)
-    for common in common_prefixes:
+    for common in page.prefixes:
         node = element("CommonPrefixes", parent=root)
         element("Prefix", encode(common), parent=node)
     return _xml(root)

@@ -10,13 +10,14 @@
 
 # hadro
 
-A small, **read-only**, S3-compatible server. Point it at a local directory, or at
-Google Cloud Storage, and use any S3 client (boto3, MinIO, Opteryx, the AWS CLI) to list,
-download and query the data, including **S3 Select** over Parquet, JSON Lines and CSV.
+A small, **read-only** server that speaks both the **S3** and **Google Cloud Storage**
+APIs. Point it at a local directory, or at Google Cloud Storage, and use any S3 client (boto3,
+MinIO, Opteryx, the AWS CLI) or GCS client (google-cloud-storage, gcsfs) to list and download
+the data. S3 clients can also query it with **S3 Select** over Parquet, JSON Lines and CSV.
 
 It's useful for:
 
-- **Tests:** give code that reads from S3 a real endpoint with no AWS account or Docker.
+- **Tests:** give code that reads from S3 or GCS a real endpoint with no cloud account or Docker.
 - **Local development:** serve a folder of Parquet/CSV/JSON files as buckets.
 - **An S3 front-end for GCS:** expose GCS buckets to S3-only tools, with an in-memory cache.
 
@@ -79,6 +80,22 @@ def s3_endpoint():
     with hadro.Server(data="tests/data") as server:
         yield server.endpoint   # e.g. http://127.0.0.1:53817
 ```
+
+The same server is a GCS endpoint too:
+
+```python
+from google.auth.credentials import AnonymousCredentials
+from google.cloud import storage
+
+gcs = storage.Client(
+    credentials=AnonymousCredentials(),
+    project="test",
+    client_options={"api_endpoint": server.endpoint},
+)
+gcs.bucket("astronauts").blob("astronauts.parquet").download_as_bytes()
+```
+
+or set `STORAGE_EMULATOR_HOST` to `server.endpoint` for clients that read it.
 
 `hadro.create_app(config)` returns the FastAPI app if you would rather use
 `fastapi.testclient.TestClient` or mount it yourself.
@@ -200,6 +217,45 @@ How it behaves:
 - Values below 0, or an error rate above 1, are rejected when the app is created.
 
 Shaping happens after the TLS handshake, so it cannot reproduce handshake failures.
+
+## GCS clients
+
+hadro also serves the GCS JSON API, read-only, on the same port as S3. Point a GCS client
+at it with `STORAGE_EMULATOR_HOST`:
+
+```bash
+hadro ./data
+export STORAGE_EMULATOR_HOST=http://127.0.0.1:8080
+```
+
+```python
+from google.cloud import storage
+
+gcs = storage.Client()   # uses anonymous credentials when STORAGE_EMULATOR_HOST is set
+[blob.name for blob in gcs.list_blobs("astronauts")]
+gcs.bucket("astronauts").blob("astronauts.parquet").download_as_bytes(start=0, end=3)
+```
+
+| Operation | |
+| --- | --- |
+| `buckets.list`, `buckets.get` | |
+| `objects.list` | `prefix`, `delimiter` / `prefixes`, `maxResults` / `pageToken`, `startOffset`, `endOffset`, `includeTrailingDelimiter` |
+| `objects.get` | metadata, or contents with `alt=media` or the `/download/storage/v1/...` endpoint; single `Range` requests; `generation` and `if(Meta)Generation(Not)Match` |
+| Anything that writes | Rejected with `403 forbidden` |
+| `matchGlob`, IAM, ACLs, notifications... | `501 notImplemented` |
+
+Notes:
+
+- hadro keeps one version of each object. Its `generation` is derived from the
+  modification time, and `metageneration` is always 1.
+- `md5Hash` and the `x-goog-hash` download header are only sent when the backend knows the
+  object's real MD5 (the GCS backend does). A local-backend ETag is not an MD5 of the
+  contents, so clients skip checksum validation for local files instead of failing it.
+- With `--access-key`/`--secret-key` set, GCS requests must send the secret key as a bearer
+  token: `storage.Client(credentials=google.oauth2.credentials.Credentials(token=SECRET))`.
+- The GCS API uses the paths `/storage`, `/download`, `/upload` and `/batch`, so directories
+  with those names can't be served as S3 buckets.
+- With `--error-rate`, GCS requests get a `503` with a GCS JSON error body.
 
 ## S3 API coverage
 

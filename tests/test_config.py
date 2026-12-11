@@ -52,6 +52,10 @@ def test_gcs_metadata_mapping():
     )
     info = gcs._info(blob)
     assert info.etag == f'"{digest.hex()}"' and info.size == 5
+    assert info.md5 == digest and info.generation is None
     composite = SimpleNamespace(**{**blob.__dict__, "md5_hash": None, "content_type": "x/y"})
     assert gcs._info(composite).etag == '"CJ"'
     assert gcs._info(composite).content_type == "x/y"
+    assert gcs._info(composite).md5 is None
+    versioned = SimpleNamespace(**{**blob.__dict__, "generation": "1700000000000001"})
+    assert gcs._info(versioned).generation == 1700000000000001

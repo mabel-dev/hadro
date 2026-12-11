@@ -2,14 +2,24 @@
 
 from __future__ import annotations
 
+import hmac
+
 from fastapi import FastAPI, Request
 from fastapi.responses import Response
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from . import __version__, auth
-from .api import buckets_router, objects_router
+from .api import buckets_router, gcs_router, objects_router
 from .config import Config
-from .errors import MethodNotAllowed, S3Error, drain, s3_error_handler
+from .errors import (
+    GCSError,
+    MethodNotAllowed,
+    S3Error,
+    drain,
+    gcs_error_handler,
+    is_gcs_path,
+    s3_error_handler,
+)
 from .shaping import Shaper, validate
 from .storage import StorageBackend, create_backend
 
@@ -27,6 +37,7 @@ def create_app(config: Config | None = None, backend: StorageBackend | None = No
     app.state.config = config
     app.state.backend = backend or create_backend(config)
     app.add_exception_handler(S3Error, s3_error_handler)
+    app.add_exception_handler(GCSError, gcs_error_handler)
 
     @app.get("/health", include_in_schema=False)
     def health():
@@ -34,6 +45,10 @@ def create_app(config: Config | None = None, backend: StorageBackend | None = No
 
     if config.auth_enabled:
         app.add_middleware(BaseHTTPMiddleware, dispatch=_signature_check)
+
+    # The GCS JSON API lives under /storage, /download, /upload and /batch, which the
+    # S3 routes below would otherwise take for bucket names.
+    app.include_router(gcs_router)
 
     # Registered before the read routes so a PUT to /bucket/key is rejected as
     # read-only rather than with FastAPI's JSON 405.
@@ -58,6 +73,15 @@ async def _signature_check(request: Request, call_next) -> Response:
         return await call_next(request)
     config: Config = request.app.state.config
     body = await request.body()
+    if is_gcs_path(request.url.path):
+        # GCS clients cannot sign SigV4; they send the secret key as an OAuth token.
+        scheme, _, token = request.headers.get("authorization", "").partition(" ")
+        if scheme.lower() != "bearer" or not hmac.compare_digest(
+            token.strip().encode(), config.secret_key.encode()
+        ):
+            error = GCSError(401, "required", "Anonymous caller does not have access.")
+            return await gcs_error_handler(request, error)
+        return await call_next(request)
     try:
         auth.verify(
             method=request.method,

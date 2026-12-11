@@ -21,10 +21,10 @@ except ImportError as exc:  # pragma: no cover - depends on the environment
 
 
 def _info(blob) -> ObjectInfo:
-    if blob.md5_hash:
-        etag = base64.b64decode(blob.md5_hash).hex()
-    else:  # composite objects have no MD5
-        etag = (blob.etag or "").strip('"')
+    md5 = base64.b64decode(blob.md5_hash) if blob.md5_hash else None
+    # Composite objects have no MD5.
+    etag = md5.hex() if md5 else (blob.etag or "").strip('"')
+    generation = getattr(blob, "generation", None)
     return ObjectInfo(
         key=blob.name,
         size=int(blob.size or 0),
@@ -33,6 +33,8 @@ def _info(blob) -> ObjectInfo:
         content_type=blob.content_type
         or mimetypes.guess_type(blob.name)[0]
         or "application/octet-stream",
+        md5=md5,
+        generation=int(generation) if generation else None,
     )
 
 

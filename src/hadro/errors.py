@@ -1,10 +1,12 @@
-"""S3-style error responses.
+"""S3- and GCS-style error responses.
 
 https://docs.aws.amazon.com/AmazonS3/latest/API/ErrorResponses.html
+https://cloud.google.com/storage/docs/json_api/v1/status-codes
 """
 
 from __future__ import annotations
 
+import json
 import uuid
 
 from fastapi import Request
@@ -63,4 +65,51 @@ async def s3_error_handler(request: Request, exc: S3Error) -> Response:
         status_code=exc.status_code,
         media_type="application/xml",
         headers=headers,
+    )
+
+
+# GCS JSON API ---------------------------------------------------------------
+
+# Path prefixes served by the GCS JSON API front-end (hadro.api.gcs). These cannot be
+# used as S3 bucket names.
+GCS_PREFIXES = ("storage", "download", "upload", "batch")
+
+
+def is_gcs_path(path: str) -> bool:
+    first = path.lstrip("/").partition("/")[0]
+    return first in GCS_PREFIXES
+
+
+class GCSError(Exception):
+    """An error in the shape of the GCS JSON API.
+
+    https://cloud.google.com/storage/docs/json_api/v1/status-codes
+    """
+
+    def __init__(self, status_code: int, reason: str, message: str):
+        super().__init__(message)
+        self.status_code = status_code
+        self.reason = reason
+        self.message = message
+
+
+def gcs_error_body(status_code: int, reason: str, message: str) -> bytes:
+    return json.dumps(
+        {
+            "error": {
+                "code": status_code,
+                "message": message,
+                "errors": [{"message": message, "domain": "global", "reason": reason}],
+            }
+        }
+    ).encode()
+
+
+async def gcs_error_handler(request: Request, exc: GCSError) -> Response:
+    if request.method == "HEAD" or exc.status_code == 304:
+        return Response(status_code=exc.status_code)
+    return Response(
+        gcs_error_body(exc.status_code, exc.reason, exc.message),
+        status_code=exc.status_code,
+        media_type="application/json; charset=UTF-8",
     )
