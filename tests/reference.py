@@ -9,9 +9,10 @@ hadro returns exactly the rows it selects.
 from __future__ import annotations
 
 import operator
+import re
 from collections.abc import Callable
 
-from hadro.select.evaluate import coerce, like_regex, resolve_column
+from hadro.select.evaluate import coerce, resolve_column
 from hadro.select.sql import (
     Between,
     BoolOp,
@@ -146,7 +147,10 @@ def compile_condition(
 
         if isinstance(node, Like):
             value = value_of(node.operand)
-            pattern = like_regex(node.pattern)
+            pattern = re.compile(
+                "".join({"%": ".*", "_": "."}.get(c) or re.escape(c) for c in node.pattern),
+                re.DOTALL,
+            )
 
             def like(row):
                 current = value(row)

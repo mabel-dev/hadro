@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import Decimal, InvalidOperation
 
+import tyran
 from draken import vector_from_sequence
 from draken.vectors.bool_vector import BoolVector
 
@@ -49,6 +50,9 @@ _OP_CODE = {"=": 0, "!=": 1, ">": 2, ">=": 3, "<": 4, "<=": 5}
 _FLIPPED = {"=": "=", "!=": "!=", "<": ">", "<=": ">=", ">": "<", ">=": "<="}
 # NOT (a <op> b)  ==  a <inverse op> b, for filtering (NULL stays excluded either way)
 _INVERSE = {"=": "!=", "!=": "=", "<": ">=", "<=": ">", ">": "<=", ">=": "<"}
+
+# Kinds of column that can be compared with each other, besides two of the same kind.
+_COMPARABLE_KINDS = ({"int", "float"}, {"int", "decimal"}, {"str", "bytes"})
 
 
 @dataclass(frozen=True)
@@ -338,9 +342,13 @@ def compile_mask(condition: Condition, morsel) -> BoolVector:
             op, left, right = _FLIPPED[op], right, left
         if isinstance(right, Literal):
             return compare(left, op, right.value)
-        (lname, lvec, _), (rname, rvec, _) = vector(left), vector(right)
+        (lname, lvec, lkind), (rname, rvec, rkind) = vector(left), vector(right)
+        # Draken does not check this: a string column against an int one reads the
+        # ints as string slots and crashes the process.
+        if lkind != rkind and {lkind, rkind} not in _COMPARABLE_KINDS:
+            raise SQLError(f"Cannot compare {lname!r} ({lkind}) with {rname!r} ({rkind}).")
         try:
-            return lvec._compare_vector_op(rvec, _OP_CODE[op])
+            return lvec._compare_vector(rvec, _OP_CODE[op])
         except (ValueError, TypeError) as exc:
             raise SQLError(f"Cannot compare {lname!r} with {rname!r}: {exc}") from None
 
@@ -387,7 +395,7 @@ def compile_mask(condition: Condition, morsel) -> BoolVector:
             value = node.operand.value
             if value is None:
                 return constant(None)
-            matched = like_regex(node.pattern).fullmatch(str(value)) is not None
+            matched = like_regex(node.pattern).is_match(str(value).encode())
             return constant(matched != node.negated)
         name, vec, target = vector(node.operand)
         if target not in ("str", "bytes"):
@@ -408,8 +416,10 @@ def compile_mask(condition: Condition, morsel) -> BoolVector:
             values = [
                 None
                 if v is None
-                else regex.fullmatch(v.decode("utf-8", "replace") if isinstance(v, bytes) else v)
-                is not None
+                # Through str, so that invalid UTF-8 is still U+FFFD to the pattern.
+                else regex.is_match(
+                    (v.decode("utf-8", "replace") if isinstance(v, bytes) else v).encode()
+                )
                 for v in vec.to_pylist()
             ]
             mask = BoolVector(vector_from_sequence(values, dtype="BOOL"))
@@ -436,8 +446,16 @@ def _prefix_upper_bound(prefix: bytes) -> bytes | None:
     return trimmed[:-1] + bytes([trimmed[-1] + 1])
 
 
-def like_regex(pattern: str) -> re.Pattern:
-    return re.compile(
-        "".join(".*" if c == "%" else "." if c == "_" else re.escape(c) for c in pattern),
-        re.DOTALL,
+# One UTF-8 character. tyran matches bytes, so its `.` would match half of an "é".
+_ANY_CHARACTER = r"(?:[\x00-\x7f]|[\xc0-\xff][\x80-\xbf]*)"
+
+
+def like_regex(pattern: str) -> tyran.Regex:
+    """``pattern`` for matching a whole value, as UTF-8 bytes."""
+    body = "".join(
+        ".*" if c == "%" else _ANY_CHARACTER if c == "_" else re.escape(c) for c in pattern
     )
+    try:
+        return tyran.Regex(tyran.compile(f"(?s)^{body}$".encode()))
+    except ValueError as exc:
+        raise SQLError(f"Cannot use this LIKE pattern: {exc}") from None

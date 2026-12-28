@@ -321,7 +321,8 @@ Filtering is native throughout:
   is read unfiltered and Draken does the filtering.
 - Everything else (`OR`, `NOT BETWEEN`, `LIKE`, column-to-column comparisons...) is evaluated
   as Draken boolean vectors, which follow SQL's NULL semantics. `LIKE 'prefix%'` and exact
-  patterns use the compare kernels; other patterns are matched in Python on that column only.
+  patterns use the compare kernels; other patterns are
+  matched by [tyran](https://pypi.org/project/tyran/), in linear time, on that column only.
 - Column types come from the Parquet footer, or are inferred by rugo for JSON Lines and CSV, so
   `WHERE age > 30` compares numbers and `birth_date < '1960-01-01'` compares dates.
 

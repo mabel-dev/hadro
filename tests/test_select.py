@@ -182,6 +182,49 @@ def test_mask_three_valued_logic():
     assert mask("1 = NULL") == [None, None, None]
 
 
+def test_like_matches_characters_and_agrees_with_the_reference():
+    values = ["", "é", "aéb", "ab", "a\nb", "a.b", "a€b\n", "😀", "a\\b", "#a b"]
+    data = "".join(json.dumps({"y": v}) + "\n" for v in values).encode()
+    with rugo_jsonl.read_jsonl(data) as reader:
+        morsel = next(iter(reader))
+    for pattern in ["_", "__", "a_b", "%_b", "a%b_", "_%_", "%é%", "a.b", "a\\_", "#_ b", "%b"]:
+        where = parse(f"SELECT * FROM S3Object WHERE y LIKE '{pattern}'").where
+        check = reference.compile_condition(where, ["y"], {"y": "str"})
+        assert compile_mask(where, morsel).to_pylist() == [check({"y": v}) for v in values], pattern
+
+
+def test_like_does_not_backtrack():
+    with rugo_jsonl.read_jsonl(json.dumps({"y": "a" * 5000}).encode() + b"\n") as reader:
+        morsel = next(iter(reader))
+    where = parse(f"SELECT * FROM S3Object WHERE y LIKE '{'%a' * 20}%b'").where
+    assert compile_mask(where, morsel).to_pylist() == [False]
+
+
+def test_column_to_column_comparison():
+    data = (
+        b'{"i": 1, "j": 2, "f": 1.0, "s": "a", "t": "b", "b": true, "c": true}\n'
+        b'{"i": 4, "j": 2, "f": 4.5, "s": "c", "t": "b", "b": false, "c": true}\n'
+        b'{"i": null, "j": 3, "f": 3.0, "s": null, "t": "c", "b": true, "c": null}\n'
+    )
+    with rugo_jsonl.read_jsonl(data) as reader:
+        morsel = next(iter(reader))
+
+    def mask(where):
+        return compile_mask(
+            parse(f"SELECT * FROM S3Object WHERE {where}").where, morsel
+        ).to_pylist()
+
+    assert mask("i > j") == [False, True, None]
+    assert mask("i = f") == [True, False, None]
+    assert mask("f > i") == [False, True, None]
+    assert mask("s < t") == [True, False, None]
+    assert mask("i BETWEEN j AND f") == [False, True, None]
+    # Unchecked, these read one column's buffer as the other's type; s > i segfaults.
+    for left, right in [("s", "i"), ("i", "s"), ("b", "i"), ("i", "b"), ("f", "s"), ("b", "c")]:
+        with pytest.raises(SQLError, match="Cannot compare"):
+            mask(f"{left} > {right}")
+
+
 def test_reference_three_valued_logic():
     """The Python oracle itself must follow SQL's rules."""
     names, kinds = ["x", "y"], {"x": "int", "y": "str"}
