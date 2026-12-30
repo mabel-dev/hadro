@@ -68,6 +68,7 @@ def verify(
     body: bytes,
     access_key: str,
     secret_key: str,
+    refuse_presigned: bool = False,
     now: datetime | None = None,
 ) -> None:
     """Raise ``S3Error`` unless the request carries a valid SigV4 signature.
@@ -80,6 +81,8 @@ def verify(
     query_map = dict(query)
 
     if "X-Amz-Signature" in query_map:
+        if refuse_presigned:
+            raise S3Error("AccessDenied", "S3 Tables does not support presigned URLs", 403)
         if query_map.get("X-Amz-Algorithm") != ALGORITHM:
             raise S3Error("AuthorizationQueryParametersError", "Unsupported X-Amz-Algorithm.")
         credential = query_map.get("X-Amz-Credential", "")

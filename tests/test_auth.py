@@ -71,6 +71,16 @@ def test_presigned_url(secured):
     assert requests.get(tampered).status_code == 403
 
 
+def test_refuse_presigned(secured, monkeypatch):
+    monkeypatch.setattr(secured.config, "refuse_presigned", True)
+    s3 = make_s3(secured.endpoint, "AKIDTEST", "s3cr3t")
+    where = {"Bucket": "nested", "Key": "b/c/3.txt"}
+    response = requests.get(s3.generate_presigned_url("get_object", Params=where, ExpiresIn=60))
+    assert response.status_code == 403
+    assert b"S3 Tables does not support presigned URLs" in response.content
+    assert s3.get_object(**where)["Body"].read() == b"contents of b/c/3.txt"
+
+
 def test_presigned_url_expiry():
     signed_at = datetime(2026, 1, 1, tzinfo=UTC)
     query = (

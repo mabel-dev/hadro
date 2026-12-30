@@ -139,7 +139,9 @@ of `hadro.Config`.
 | `--secret-key` | `HADRO_SECRET_KEY` | | ...with this key pair |
 
 With no keys set, hadro accepts any request, signed or not. With keys set, it checks
-SigV4 signatures in the `Authorization` header and in presigned URLs.
+SigV4 signatures in the `Authorization` header and in presigned URLs. The
+`refuse_presigned` field of `hadro.Config` makes it refuse presigned URLs, as Amazon S3
+Tables does.
 
 ## HTTPS
 

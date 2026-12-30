@@ -91,6 +91,7 @@ async def _signature_check(request: Request, call_next) -> Response:
             body=body,
             access_key=config.access_key,
             secret_key=config.secret_key,
+            refuse_presigned=config.refuse_presigned,
         )
     except S3Error as exc:
         return await s3_error_handler(request, exc)

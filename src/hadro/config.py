@@ -47,6 +47,8 @@ class Config:
     # Signature checking is enabled only when both keys are set.
     access_key: str | None = None
     secret_key: str | None = None
+    # Refuse presigned URLs, as Amazon S3 Tables does.
+    refuse_presigned: bool = False
 
     @classmethod
     def from_env(cls, **overrides) -> Config:
