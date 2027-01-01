@@ -143,6 +143,27 @@ SigV4 signatures in the `Authorization` header and in presigned URLs. The
 `refuse_presigned` field of `hadro.Config` makes it refuse presigned URLs, as Amazon S3
 Tables does.
 
+### Several keys
+
+To test that a client uses the right credential, give each key its own buckets:
+
+```python
+keys = [
+    hadro.Key("AKIDONE", "secret-one", buckets=["one"]),
+    hadro.Key("ASIATWO", "secret-two", session_token="token", buckets=["two"]),
+]
+with hadro.Server(data="tests/data", keys=keys) as server:
+    ...
+```
+
+- A key with `buckets` gets `403 AccessDenied` for any other bucket, whether or not it
+  exists, and for ListBuckets. Without `buckets` a key can read everything.
+- A key with a `session_token` is a temporary one: requests must carry that token.
+- `server.config.keys` is read on every request. Replace it to rotate or withdraw a key
+  while the server runs.
+- `keys` is only available from Python, and adds to `--access-key` if both are given.
+- Keys with `buckets` or a `session_token` work for S3 only, not as GCS bearer tokens.
+
 ## HTTPS
 
 hadro serves plain HTTP unless given a certificate and key, which is enough to test

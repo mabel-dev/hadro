@@ -31,6 +31,8 @@ def create_app(config: Config | None = None, backend: StorageBackend | None = No
     config = config or Config.from_env()
     if bool(config.tls_cert) != bool(config.tls_key):
         raise ValueError("tls_cert and tls_key must be given together")
+    if len({key.access_key for key in config.signing_keys}) != len(config.signing_keys):
+        raise ValueError("two keys have the same access key")
     app = FastAPI(
         title="hadro", version=__version__, docs_url=None, redoc_url=None, openapi_url=None
     )
@@ -75,24 +77,30 @@ async def _signature_check(request: Request, call_next) -> Response:
     body = await request.body()
     if is_gcs_path(request.url.path):
         # GCS clients cannot sign SigV4; they send the secret key as an OAuth token.
+        # A temporary key or one with its own buckets is for S3 only.
         scheme, _, token = request.headers.get("authorization", "").partition(" ")
-        if scheme.lower() != "bearer" or not hmac.compare_digest(
-            token.strip().encode(), config.secret_key.encode()
+        if scheme.lower() != "bearer" or not any(
+            hmac.compare_digest(token.strip().encode(), key.secret_key.encode())
+            for key in config.signing_keys
+            if key.buckets is None and key.session_token is None
         ):
             error = GCSError(401, "required", "Anonymous caller does not have access.")
             return await gcs_error_handler(request, error)
         return await call_next(request)
     try:
-        auth.verify(
+        key = auth.verify(
             method=request.method,
             raw_path=request.scope.get("raw_path", request.url.path.encode()).decode("latin-1"),
             query_string=request.scope.get("query_string", b"").decode("latin-1"),
             headers={k.lower(): v for k, v in request.headers.items()},
             body=body,
-            access_key=config.access_key,
-            secret_key=config.secret_key,
+            keys=config.signing_keys,
             refuse_presigned=config.refuse_presigned,
         )
+        # the decoded path, as the routes take the bucket from it; "" is ListBuckets
+        bucket = request.scope["path"].removeprefix("/").partition("/")[0]
+        if key.buckets is not None and bucket not in key.buckets:
+            raise S3Error("AccessDenied", "Access Denied", 403)
     except S3Error as exc:
         return await s3_error_handler(request, exc)
     return await call_next(request)

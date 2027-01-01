@@ -67,12 +67,15 @@ def server(data_dir):
         yield running
 
 
-def make_s3(endpoint: str, access_key: str = "anything", secret_key: str = "anything"):
+def make_s3(
+    endpoint: str, access_key: str = "anything", secret_key: str = "anything", session_token=None
+):
     return boto3.client(
         "s3",
         endpoint_url=endpoint,
         aws_access_key_id=access_key,
         aws_secret_access_key=secret_key,
+        aws_session_token=session_token,
         region_name="eu-west-2",
         config=BotoConfig(s3={"addressing_style": "path"}, retries={"max_attempts": 1}),
     )

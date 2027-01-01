@@ -14,10 +14,27 @@ def cert(tmp_path_factory):
         pytest.skip("openssl not available")
     d = tmp_path_factory.mktemp("tls")
     subprocess.run(
-        ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-sha256", "-days", "2",
-         "-keyout", str(d / "key.pem"), "-out", str(d / "cert.pem"), "-subj", "/CN=localhost",
-         "-addext", "subjectAltName=IP:127.0.0.1,DNS:localhost"],
-        check=True, capture_output=True,
+        [
+            "openssl",
+            "req",
+            "-x509",
+            "-newkey",
+            "rsa:2048",
+            "-nodes",
+            "-sha256",
+            "-days",
+            "2",
+            "-keyout",
+            str(d / "key.pem"),
+            "-out",
+            str(d / "cert.pem"),
+            "-subj",
+            "/CN=localhost",
+            "-addext",
+            "subjectAltName=IP:127.0.0.1,DNS:localhost",
+        ],
+        check=True,
+        capture_output=True,
     )
     return str(d / "cert.pem"), str(d / "key.pem")
 
@@ -40,7 +57,9 @@ def test_untrusted_cert_is_rejected_by_default_clients(cert, data_dir):
 
     with hadro.Server(data=str(data_dir), tls_cert=cert[0], tls_key=cert[1]) as server:
         with pytest.raises(urllib.error.URLError) as exc:
-            urllib.request.urlopen(f"{server.endpoint}/health", context=ssl.create_default_context())
+            urllib.request.urlopen(
+                f"{server.endpoint}/health", context=ssl.create_default_context()
+            )
         assert isinstance(exc.value.reason, ssl.SSLCertVerificationError)
 
 

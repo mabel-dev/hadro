@@ -7,12 +7,27 @@ Every setting can be supplied as a keyword argument, a CLI flag, or a
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 
 
 def _env(name: str, default: str | None = None) -> str | None:
     value = os.environ.get(f"HADRO_{name}")
     return default if value in (None, "") else value
+
+
+@dataclass(frozen=True)
+class Key:
+    """A key pair requests may be signed with.
+
+    ``session_token`` makes it a temporary key, whose requests must carry that token.
+    ``buckets`` are the only ones it may read, and it may not list buckets; None is all.
+    """
+
+    access_key: str
+    secret_key: str = field(repr=False)
+    session_token: str | None = field(default=None, repr=False)
+    buckets: Sequence[str] | None = None
 
 
 @dataclass
@@ -44,9 +59,11 @@ class Config:
     error_rate: float = 0.0
     fault_seed: int = 0
 
-    # Signature checking is enabled only when both keys are set.
+    # Signature checking is enabled only when both of these are set, or `keys` is.
     access_key: str | None = None
     secret_key: str | None = None
+    # More keys, each with its own buckets. Read on every request, so a test can replace them.
+    keys: Sequence[Key] = ()
     # Refuse presigned URLs, as Amazon S3 Tables does.
     refuse_presigned: bool = False
 
@@ -81,7 +98,12 @@ class Config:
 
     @property
     def auth_enabled(self) -> bool:
-        return bool(self.access_key and self.secret_key)
+        return bool(self.signing_keys)
+
+    @property
+    def signing_keys(self) -> list[Key]:
+        single = self.access_key and self.secret_key
+        return [*([Key(self.access_key, self.secret_key)] if single else []), *self.keys]
 
     @property
     def tls_enabled(self) -> bool:

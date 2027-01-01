@@ -1,8 +1,8 @@
 """AWS Signature Version 4 verification.
 
 Supports signatures in the ``Authorization`` header and presigned URLs
-(``X-Amz-Signature`` in the query string). Only used when an access key and
-secret key are configured; otherwise every request is allowed.
+(``X-Amz-Signature`` in the query string). Only used when a key is configured;
+otherwise every request is allowed.
 
 https://docs.aws.amazon.com/AmazonS3/latest/API/sig-v4-authenticating-requests.html
 """
@@ -11,10 +11,11 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qsl, quote
 
+from .config import Key
 from .errors import S3Error
 
 ALGORITHM = "AWS4-HMAC-SHA256"
@@ -66,12 +67,11 @@ def verify(
     query_string: str,
     headers: Mapping[str, str],
     body: bytes,
-    access_key: str,
-    secret_key: str,
+    keys: Iterable[Key],
     refuse_presigned: bool = False,
     now: datetime | None = None,
-) -> None:
-    """Raise ``S3Error`` unless the request carries a valid SigV4 signature.
+) -> Key:
+    """The key that signed the request; ``S3Error`` unless it is one of ``keys``.
 
     ``raw_path`` must be the path exactly as sent (still percent-encoded);
     ``headers`` must use lower-case names.
@@ -89,6 +89,7 @@ def verify(
         signed_headers = query_map.get("X-Amz-SignedHeaders", "")
         signature = query_map["X-Amz-Signature"]
         amz_date = query_map.get("X-Amz-Date", "")
+        token = query_map.get("X-Amz-Security-Token")
         payload_hash = UNSIGNED
         query = [(k, v) for k, v in query if k != "X-Amz-Signature"]
         try:
@@ -104,6 +105,7 @@ def verify(
         signed_headers = fields["SignedHeaders"]
         signature = fields["Signature"]
         amz_date = headers.get("x-amz-date", "")
+        token = headers.get("x-amz-security-token")
         payload_hash = headers.get("x-amz-content-sha256", "")
         if not payload_hash:
             payload_hash = hashlib.sha256(body).hexdigest()
@@ -120,14 +122,23 @@ def verify(
         raise S3Error("AccessDenied", "Access Denied", 403)
 
     key_id, date, region, service = _parse_credential(credential)
-    if key_id != access_key:
+    key = next((key for key in keys if key.access_key == key_id), None)
+    # AWS does not know a temporary key without its token either
+    if key is None or (key.session_token and not token):
         raise S3Error(
             "InvalidAccessKeyId",
             "The AWS Access Key Id you provided does not exist in our records.",
             403,
         )
 
+    if token != key.session_token:
+        raise S3Error("InvalidToken", "The provided token is malformed or otherwise invalid.")
+
     header_names = [h for h in signed_headers.split(";") if h]
+    if "x-amz-security-token" in headers and "x-amz-security-token" not in header_names:
+        raise S3Error(
+            "AccessDenied", "There were headers present in the request which were not signed", 403
+        )
     canonical_headers = "".join(
         f"{name}:{' '.join(headers.get(name, '').split())}\n" for name in header_names
     )
@@ -150,7 +161,7 @@ def verify(
         ]
     )
     expected = hmac.new(
-        signing_key(secret_key, date, region, service),
+        signing_key(key.secret_key, date, region, service),
         string_to_sign.encode("utf-8"),
         hashlib.sha256,
     ).hexdigest()
@@ -160,3 +171,4 @@ def verify(
             "The request signature we calculated does not match the signature you provided.",
             403,
         )
+    return key
